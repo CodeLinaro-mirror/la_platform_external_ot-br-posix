@@ -167,6 +167,10 @@ void OtDaemonServer::BinderDeathCallback(void *aBinderServer)
 
     thisServer->mCallback = nullptr;
     thisServer->mTunFd.set(-1); // the original FD will be closed automatically
+
+    thisServer->mJoinReceiver = nullptr;
+    thisServer->mMigrationReceiver = nullptr;
+    thisServer->mLeaveCallbacks.clear();
 }
 
 void OtDaemonServer::StateCallback(otChangedFlags aFlags)

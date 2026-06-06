@@ -49,8 +49,8 @@
 #include "common/mainloop.hpp"
 #include "common/task_runner.hpp"
 #include "common/types.hpp"
+#include "host/thread_helper.hpp"
 #include "host/thread_host.hpp"
-#include "utils/thread_helper.hpp"
 
 namespace otbr {
 #if OTBR_ENABLE_FEATURE_FLAGS
@@ -100,12 +100,14 @@ public:
      * @param[in]   aBackboneInterfaceName  The Backbone network interface name.
      * @param[in]   aDryRun                 TRUE to indicate dry-run mode. FALSE otherwise.
      * @param[in]   aEnableAutoAttach       Whether or not to automatically attach to the saved network.
+     * @param[in]   aDataPath               Path of directory to store data.
      */
     RcpHost(const char                      *aInterfaceName,
             const std::vector<const char *> &aRadioUrls,
             const char                      *aBackboneInterfaceName,
             bool                             aDryRun,
-            bool                             aEnableAutoAttach);
+            bool                             aEnableAutoAttach,
+            const char                      *aDataPath = "");
 
     /**
      * This method initialize the Thread controller.
@@ -130,7 +132,7 @@ public:
      *
      * @retval The pointer to the helper object.
      */
-    otbr::agent::ThreadHelper *GetThreadHelper(void)
+    ThreadHelper *GetThreadHelper(void)
     {
         assert(mThreadHelper != nullptr);
         return mThreadHelper.get();
@@ -147,6 +149,8 @@ public:
      * @param[in] aTask   The task function.
      */
     void PostTimerTask(Milliseconds aDelay, TaskRunner::Task<void> aTask);
+
+    TaskRunner &GetTaskRunner(void) { return mTaskRunner; };
 
     /**
      * This method registers a reset handler.
@@ -191,10 +195,7 @@ public:
      *
      * @returns the applied FeatureFlagList's serialized bytes.
      */
-    const std::string &GetAppliedFeatureFlagListBytes(void)
-    {
-        return mAppliedFeatureFlagListBytes;
-    }
+    const std::string &GetAppliedFeatureFlagListBytes(void) { return mAppliedFeatureFlagListBytes; }
 #endif
 
     ~RcpHost(void) override;
@@ -213,6 +214,7 @@ public:
 #endif
     void AddThreadStateChangedCallback(ThreadStateChangedCallback aCallback) override;
     void AddThreadEnabledStateChangedCallback(ThreadEnabledStateCallback aCallback) override;
+    void AddThreadRoleChangedCallback(ThreadRoleChangedCallback aCallback);
 #if OTBR_ENABLE_BACKBONE_ROUTER
     void SetBackboneRouterEnabled(bool aEnabled) override;
     void SetBackboneRouterMulticastListenerCallback(BackboneRouterMulticastListenerCallback aCallback) override;
@@ -221,16 +223,21 @@ public:
     void SetBorderAgentMeshCoPServiceChangedCallback(BorderAgentMeshCoPServiceChangedCallback aCallback) override;
     void AddEphemeralKeyStateChangedCallback(EphemeralKeyStateChangedCallback aCallback) override;
     void SetUdpForwardToHostCallback(UdpForwardToHostCallback aCallback) override;
+#if OTBR_ENABLE_BORDER_AGENT && !OTBR_ENABLE_BORDER_AGENT_MESHCOP_SERVICE
+    void SetBorderAgentVendorTxtData(const std::vector<uint8_t> &aVendorTxtData) override;
+#endif
+#ifndef OTBR_VENDOR_NAME
+    otError SetVendorName(const char *aVendorName) override;
+#endif
+#ifndef OTBR_PRODUCT_NAME
+    otError SetVendorModel(const char *aVendorModel) override;
+#endif
 
-    CoprocessorType GetCoprocessorType(void) override
-    {
-        return OT_COPROCESSOR_RCP;
-    }
+    CoprocessorType GetCoprocessorType(void) override { return OT_COPROCESSOR_RCP; }
 
-    const char *GetCoprocessorVersion(void) override
-    {
-        return otPlatRadioGetVersionString(mInstance);
-    }
+    const char *GetCoprocessorVersion(void) override { return otPlatRadioGetVersionString(mInstance); }
+
+    bool IsAttached(void);
 
 private:
     static void SafeInvokeAndClear(AsyncResultReceiver &aReceiver, otError aError, const std::string &aErrorInfo = "")
@@ -278,21 +285,20 @@ private:
     bool IsAutoAttachEnabled(void);
     void DisableAutoAttach(void);
 
-    bool IsAttached(void);
-
     void UpdateThreadEnabledState(ThreadEnabledState aState);
 
     otError SetOtbrAndOtLogLevel(otbrLogLevel aLevel);
 
     otInstance *mInstance;
 
-    otPlatformConfig                           mConfig;
-    std::unique_ptr<otbr::agent::ThreadHelper> mThreadHelper;
-    std::vector<std::function<void(void)>>     mResetHandlers;
-    TaskRunner                                 mTaskRunner;
+    otPlatformConfig                       mConfig;
+    std::unique_ptr<ThreadHelper>          mThreadHelper;
+    std::vector<std::function<void(void)>> mResetHandlers;
+    TaskRunner                             mTaskRunner;
 
     std::vector<ThreadStateChangedCallback>       mThreadStateChangedCallbacks;
     std::vector<ThreadEnabledStateCallback>       mThreadEnabledStateChangedCallbacks;
+    std::vector<ThreadRoleChangedCallback>        mThreadRoleChangedCallbacks;
     bool                                          mEnableAutoAttach = false;
     ThreadEnabledState                            mThreadEnabledState;
     AsyncResultReceiver                           mJoinReceiver;

@@ -52,8 +52,6 @@
 
 #include <openthread/border_agent.h>
 #include <openthread/border_routing.h>
-#include <openthread/random_crypto.h>
-#include <openthread/random_noncrypto.h>
 #include <openthread/thread.h>
 #include <openthread/thread_ftd.h>
 #include <openthread/verhoeff_checksum.h>
@@ -70,6 +68,7 @@
 #include "common/logging.hpp"
 #include "common/tlv.hpp"
 #include "common/types.hpp"
+#include "utils/csprng.hpp"
 #include "utils/hex.hpp"
 
 #if OTBR_ENABLE_BORDER_AGENT_MESHCOP_SERVICE
@@ -81,15 +80,19 @@
 namespace otbr {
 
 #if OTBR_ENABLE_BORDER_AGENT_MESHCOP_SERVICE
-static const char kBorderAgentServiceType[]      = "_meshcop._udp";   ///< Border agent service type of mDNS
-static const char kBorderAgentEpskcServiceType[] = "_meshcop-e._udp"; ///< Border agent ePSKc service
+static const char    kBorderAgentServiceType[]      = "_meshcop._udp";   ///< Border agent service type of mDNS
+static const char    kBorderAgentEpskcServiceType[] = "_meshcop-e._udp"; ///< Border agent ePSKc service
+static constexpr int kBorderAgentServiceDummyPort   = 49152;
 #endif
 
-static constexpr int kBorderAgentServiceDummyPort = 49152;
-static constexpr int kEpskcRandomGenLen           = 8;
+static constexpr int kEpskcRandomGenLen = 8;
 
+#if OTBR_ENABLE_BORDER_AGENT_MESHCOP_SERVICE
 BorderAgent::BorderAgent(Mdns::Publisher &aPublisher)
     : mPublisher(aPublisher)
+#else
+BorderAgent::BorderAgent(void)
+#endif
 {
     ClearState();
 }
@@ -110,7 +113,7 @@ otbrError BorderAgent::CreateEphemeralKey(std::string &aEphemeralKey)
     {
         while (true)
         {
-            SuccessOrExit(otRandomCryptoFillBuffer(candidateBuffer, 1), error = OTBR_ERROR_ABORTED);
+            SuccessOrExit(Csprng::GetInstance().RandomGet(candidateBuffer, 1), error = OTBR_ERROR_ABORTED);
             // Generates a random number in the range [0, 9] with equal probability.
             if (candidateBuffer[0] < 250)
             {
@@ -178,10 +181,19 @@ void BorderAgent::ClearState(void)
 
     mIsEnabled = false;
     mVendorOui.clear();
-    mVendorName  = OTBR_VENDOR_NAME;
+#ifdef OTBR_VENDOR_NAME
+    mVendorName = OTBR_VENDOR_NAME;
+#endif
+#ifdef OTBR_PRODUCT_NAME
     mProductName = OTBR_PRODUCT_NAME;
+#endif
     EncodeVendorTxtData(emptyTxtEntries);
+#if defined(OTBR_MESHCOP_SERVICE_INSTANCE_NAME)
     mBaseServiceInstanceName = OTBR_MESHCOP_SERVICE_INSTANCE_NAME;
+#elif defined(OTBR_VENDOR_NAME) && defined(OTBR_PRODUCT_NAME)
+    mBaseServiceInstanceName = (OTBR_VENDOR_NAME " " OTBR_PRODUCT_NAME);
+#endif
+
 #if OTBR_ENABLE_BORDER_AGENT_MESHCOP_SERVICE
     mServiceInstanceName.clear();
 #endif
@@ -206,7 +218,6 @@ void BorderAgent::Stop(void)
 }
 
 #if OTBR_ENABLE_BORDER_AGENT_MESHCOP_SERVICE
-
 void BorderAgent::HandleEpskcStateChanged(otBorderAgentEphemeralKeyState aEpskcState, uint16_t aPort)
 {
     switch (aEpskcState)
@@ -285,9 +296,7 @@ exit:
     return;
 }
 
-void BorderAgent::HandleBorderAgentMeshCoPServiceChanged(bool                        aIsActive,
-                                                         uint16_t                    aPort,
-                                                         const std::vector<uint8_t> &aOtTxtData)
+void BorderAgent::HandleBorderAgentMeshCoPServiceChanged(bool aIsActive, uint16_t aPort, const TxtData &aOtTxtData)
 {
     if (aIsActive != mBaIsActive || aPort != mMeshCoPUdpPort)
     {
@@ -327,7 +336,7 @@ exit:
 
 void BorderAgent::EncodeVendorTxtData(const VendorTxtEntries &aVendorEntries)
 {
-    Mdns::Publisher::TxtList txtList{{"rv", "1"}};
+    Mdns::Publisher::TxtList txtList;
 
     if (!mVendorOui.empty())
     {
@@ -375,6 +384,21 @@ void BorderAgent::EncodeVendorTxtData(const VendorTxtEntries &aVendorEntries)
 
         assert(error == OTBR_ERROR_NONE);
         OTBR_UNUSED_VARIABLE(error);
+    }
+
+    if (mVendorTxtDataChangedCallback != nullptr)
+    {
+        mVendorTxtDataChangedCallback(mVendorTxtData);
+    }
+}
+
+void BorderAgent::SetVendorTxtDataChangedCallback(VendorTxtDataChangedCallback aCallback)
+{
+    mVendorTxtDataChangedCallback = aCallback;
+
+    if (mVendorTxtDataChangedCallback != nullptr)
+    {
+        mVendorTxtDataChangedCallback(mVendorTxtData);
     }
 }
 

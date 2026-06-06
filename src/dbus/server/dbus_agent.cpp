@@ -85,6 +85,15 @@ void DBusAgent::Init(void)
     VerifyOrDie(error == OTBR_ERROR_NONE, "Failed to initialize DBus Agent");
 }
 
+void DBusAgent::Deinit(void)
+{
+    if (mThreadObject != nullptr)
+    {
+        mThreadObject->Deinit();
+        mThreadObject = nullptr;
+    }
+}
+
 DBusAgent::UniqueDBusConnection DBusAgent::PrepareDBusConnection(void)
 {
     DBusError            dbusError;
@@ -210,8 +219,7 @@ void DBusAgent::Process(const MainloopContext &aMainloop)
         dbus_watch_handle(watch, flags);
     }
 
-    while (DBUS_DISPATCH_DATA_REMAINS == dbus_connection_dispatch(mConnection.get()))
-        ;
+    while (DBUS_DISPATCH_DATA_REMAINS == dbus_connection_dispatch(mConnection.get()));
 }
 
 } // namespace DBus

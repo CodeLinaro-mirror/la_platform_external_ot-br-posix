@@ -49,6 +49,9 @@ readonly OT_NCP
 OTBR_DOCKER_IMAGE="${OTBR_DOCKER_IMAGE:-otbr-ncp}"
 readonly OTBR_DOCKER_IMAGE
 
+OTBR_MDNS="${OTBR_MDNS:-avahi}"
+readonly OTBR_MDNS
+
 ABS_TOP_BUILDDIR="$(cd "${top_builddir:-"${SCRIPT_DIR}"/../../}" && pwd)"
 readonly ABS_TOP_BUILDDIR
 
@@ -144,8 +147,9 @@ do_build_ot_simulation()
         -DOT_MTD=OFF -DOT_RCP=OFF -DOT_APP_CLI=OFF -DOT_APP_RCP=OFF \
         -DOT_BORDER_ROUTING=ON -DOT_NCP_INFRA_IF=ON -DOT_SIMULATION_INFRA_IF=OFF \
         -DOT_SRP_SERVER=ON -DOT_SRP_ADV_PROXY=ON -DOT_PLATFORM_DNSSD=ON -DOT_SIMULATION_DNSSD=OFF -DOT_NCP_DNSSD=ON \
-        -DOT_BORDER_AGENT=ON -DOT_BORDER_AGENT_MESHCOP_SERVICE=OFF \
+        -DOT_BORDER_AGENT=ON -DOT_BORDER_AGENT_MESHCOP_SERVICE=OFF -DOT_DNSSD_DISCOVERY_PROXY=ON \
         -DOT_NCP_CLI_STREAM=ON -DOT_BACKBONE_ROUTER=ON -DOT_BACKBONE_ROUTER_MULTICAST_ROUTING=ON \
+        -DOT_LOG_LEVEL=INFO -DOT_LOG_OUTPUT=PLATFORM_DEFINED \
         -DBUILD_TESTING=OFF
     OT_CMAKE_BUILD_DIR=${ABS_TOP_OT_BUILDDIR}/cli "${ABS_TOP_OT_SRCDIR}"/script/cmake-build simulation \
         -DOT_MTD=OFF -DOT_RCP=OFF -DOT_APP_NCP=OFF -DOT_APP_RCP=OFF \
@@ -177,11 +181,9 @@ do_build_otbr_docker()
         "-DOTBR_DBUS=ON"
         "-DOTBR_FEATURE_FLAGS=ON"
         "-DOTBR_TELEMETRY_DATA_API=ON"
-        "-DOTBR_TREL=ON"
         "-DOTBR_LINK_METRICS_TELEMETRY=ON"
-        "-DOTBR_SRP_ADVERTISING_PROXY=ON"
         "-DOTBR_BORDER_AGENT=ON"
-        "-DOTBR_BACKBONE_ROUTER=ON"
+        "-DOTBR_EPSKC=ON"
     )
     sudo docker build -t "${OTBR_DOCKER_IMAGE}" \
         -f ./etc/docker/test/Dockerfile . \
@@ -203,7 +205,7 @@ setup_infraif()
     sudo sysctl -w net.ipv6.conf.backbone1.accept_ra=2
     sudo sysctl -w net.ipv6.conf.backbone1.accept_ra_rt_info_max_plen=64
     # Delete the 9101::1/ address to ensure ping through backbone1 use an on-link address.
-    sudo ip addr del 9101::1/64 dev backbone1
+    sudo ip addr del 9101::1/64 dev backbone1 || true
 }
 
 test_setup()
@@ -235,6 +237,11 @@ test_setup()
     # Preparation for otbr-agent
     exists_or_die "${OTBR_DBUS_CONF}"
     sudo cp "${OTBR_DBUS_CONF}" /etc/dbus-1/system.d
+    sudo chmod +r /etc/dbus-1/system.d/otbr-agent.conf
+    sudo systemctl reload dbus
+    if [[ ${OTBR_MDNS} == "mDNSResponder" ]]; then
+        sudo systemctl restart mdns
+    fi
 
     write_syslog "AGENT: kill old"
     sudo killall "${OTBR_AGENT}" || true
@@ -290,6 +297,7 @@ otbr_exec_expect_script()
         sudo killall ot-ncp-mtd || true
         sudo rm -rf tmp
         mkdir tmp
+        # avahi-browser is used to discover the service and verify in the test cases no matter what OTBR_MDNS is.
         restart_avahi_daemon
         {
             sudo -E expect -df "${script}" 2>"${log_file}"

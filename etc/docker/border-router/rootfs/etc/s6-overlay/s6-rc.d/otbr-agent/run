@@ -27,6 +27,12 @@
 #  POSSIBILITY OF SUCH DAMAGE.
 #
 
+OT_VENDOR_NAME="${OT_VENDOR_NAME:-OpenThread}"
+readonly OT_VENDOR_NAME
+
+OT_VENDOR_MODEL="${OT_VENDOR_MODEL:-BorderRouter}"
+readonly OT_VENDOR_MODEL
+
 OT_LOG_LEVEL="${OT_LOG_LEVEL:-7}"
 readonly OT_LOG_LEVEL
 
@@ -38,6 +44,12 @@ readonly OT_INFRA_IF
 
 OT_THREAD_IF="${OT_THREAD_IF:-wpan0}"
 readonly OT_THREAD_IF
+
+OT_REST_LISTEN_ADDR="${OT_REST_LISTEN_ADDR:-127.0.0.1}"
+readonly OT_REST_LISTEN_ADDR
+
+OT_REST_LISTEN_PORT="${OT_REST_LISTEN_PORT:-8081}"
+readonly OT_REST_LISTEN_PORT
 
 OT_FORWARD_INGRESS_CHAIN="OT_FORWARD_INGRESS"
 readonly OT_FORWARD_INGRESS_CHAIN
@@ -78,7 +90,11 @@ echo "Starting otbr-agent..."
 exec s6-notifyoncheck -d -s 300 -w 300 -n 0 stdbuf -oL \
      "/usr/sbin/otbr-agent" \
         -d"${OT_LOG_LEVEL}" -v -s \
+        --vendor-name "${OT_VENDOR_NAME}" \
+        --model-name "${OT_VENDOR_MODEL}" \
         -I "${OT_THREAD_IF}" \
         -B "${OT_INFRA_IF}" \
-	"${OT_RCP_DEVICE}" \
-        "trel://${OT_INFRA_IF}"
+        "${OT_RCP_DEVICE}" \
+        "trel://${OT_INFRA_IF}" \
+        --rest-listen-address "${OT_REST_LISTEN_ADDR}" \
+        --rest-listen-port "${OT_REST_LISTEN_PORT}"

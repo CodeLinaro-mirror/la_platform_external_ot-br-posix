@@ -134,8 +134,9 @@ do_build()
         "-DOTBR_TELEMETRY_DATA_API=ON"
         "-DOTBR_WEB=ON"
         "-DOTBR_UNSECURE_JOIN=ON"
-        "-DOTBR_TREL=ON"
         "-DOTBR_LINK_METRICS_TELEMETRY=ON"
+        "-DOTBR_VENDOR_NAME=OpenThreadTest"
+        "-DOTBR_PRODUCT_NAME=BorderRouter"
         ${otbr_options[@]+"${otbr_options[@]}"}
     )
 
@@ -195,6 +196,8 @@ do_package()
         "-DCMAKE_INSTALL_PREFIX=/usr"
         "-DCMAKE_BUILD_TYPE=Release"
         "-DOTBR_WEB=ON"
+        "-DOTBR_VENDOR_NAME=OpenThreadTest"
+        "-DOTBR_PRODUCT_NAME=BorderRouter"
         ${otbr_options[@]+"${otbr_options[@]}"}
     )
 

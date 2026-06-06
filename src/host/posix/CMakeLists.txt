@@ -29,7 +29,10 @@
 add_library(otbr-posix
     cli_daemon.hpp
     cli_daemon.cpp
+    dnssd.hpp
     dnssd.cpp
+    entropy.hpp
+    entropy.cpp
     infra_if.hpp
     infra_if.cpp
     multicast_routing_manager.hpp

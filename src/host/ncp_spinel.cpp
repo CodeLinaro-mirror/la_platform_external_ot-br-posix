@@ -41,6 +41,7 @@
 
 #include "common/code_utils.hpp"
 #include "common/logging.hpp"
+#include "host/posix/dnssd.hpp"
 #include "lib/spinel/spinel.h"
 #include "lib/spinel/spinel_decoder.hpp"
 #include "lib/spinel/spinel_driver.hpp"
@@ -63,6 +64,9 @@ NcpSpinel::NcpSpinel(void)
     , mPropsObserver(nullptr)
 #if OTBR_ENABLE_SRP_ADVERTISING_PROXY
     , mPublisher(nullptr)
+#endif
+#if OTBR_ENABLE_DNSSD_PLAT
+    , mDiscoveryProxyId(0)
 #endif
 {
     std::fill_n(mWaitingKeyTable, SPINEL_PROP_LAST_STATUS, sizeof(mWaitingKeyTable));
@@ -292,6 +296,11 @@ void NcpSpinel::SetBorderAgentMeshCoPServiceChangedCallback(const BorderAgentMes
     SuccessOrDie(GetProperty(SPINEL_PROP_BORDER_AGENT_MESHCOP_SERVICE_STATE), "Failed to get MeshCoP Service State");
 }
 
+void NcpSpinel::AddEphemeralKeyStateChangedCallback(const EphemeralKeyStateChangedCallback &aCallback)
+{
+    mEphemeralKeyStateChangedCallback = aCallback;
+}
+
 void NcpSpinel::HandleReceivedFrame(const uint8_t *aFrame,
                                     uint16_t       aLength,
                                     uint8_t        aHeader,
@@ -355,7 +364,11 @@ void NcpSpinel::HandleNotification(const uint8_t *aFrame, uint16_t aLength)
     }
 
 exit:
-    otbrLogResult(error, "%s", __FUNCTION__);
+    if (error != OTBR_ERROR_NONE)
+    {
+        otbrLogWarning("Failed to handle notification: %s", otbrErrorString(error));
+    }
+    return;
 }
 
 void NcpSpinel::HandleResponse(spinel_tid_t aTid, const uint8_t *aFrame, uint16_t aLength)
@@ -428,6 +441,12 @@ void NcpSpinel::HandleValueIs(spinel_prop_key_t aKey, const uint8_t *aBuffer, ui
         spinel_status_t status = SPINEL_STATUS_OK;
 
         SuccessOrExit(error = SpinelDataUnpack(aBuffer, aLength, SPINEL_DATATYPE_UINT_PACKED_S, &status));
+
+        if (status >= SPINEL_STATUS_RESET__BEGIN && status <= SPINEL_STATUS_RESET__END)
+        {
+            HandleNcpUnexpectedReset(status);
+            ExitNow();
+        }
 
         otbrLogInfo("NCP last status: %s", spinel_status_to_cstr(status));
         break;
@@ -567,6 +586,19 @@ void NcpSpinel::HandleValueIs(spinel_prop_key_t aKey, const uint8_t *aBuffer, ui
         break;
     }
 
+    case SPINEL_PROP_BORDER_AGENT_EPHEMERAL_KEY_STATE:
+    {
+        uint8_t             state;
+        uint16_t            port;
+        ot::Spinel::Decoder decoder;
+
+        decoder.Init(aBuffer, aLength);
+        SuccessOrExit(decoder.ReadUint8(state), error = OTBR_ERROR_PARSE);
+        SuccessOrExit(decoder.ReadUint16(port), error = OTBR_ERROR_PARSE);
+        SafeInvoke(mEphemeralKeyStateChangedCallback, static_cast<otBorderAgentEphemeralKeyState>(state), port);
+        break;
+    }
+
     case SPINEL_PROP_THREAD_UDP_FORWARD_STREAM:
     {
         const uint8_t      *udpPayload;
@@ -577,18 +609,18 @@ void NcpSpinel::HandleValueIs(spinel_prop_key_t aKey, const uint8_t *aBuffer, ui
 
         SuccessOrExit(ParseUdpForwardStream(aBuffer, aLength, udpPayload, length, peerAddress, peerPort, localPort),
                       error = OTBR_ERROR_PARSE);
-        SafeInvoke(mUdpForwardSendCallback, udpPayload, length, *peerAddress, peerPort);
+        SafeInvoke(mUdpForwardSendCallback, udpPayload, length, *peerAddress, peerPort, localPort);
 
         break;
     }
 
     default:
-        otbrLogWarning("Received uncognized key: %u", aKey);
+        otbrLogWarning("Received unrecognized key: %u", aKey);
         break;
     }
 
 exit:
-    otbrLogResult(error, "NcpSpinel: %s", __FUNCTION__);
+    otbrLogResult(error, "%s, Property:%s", __FUNCTION__, spinel_prop_key_to_cstr(aKey));
     return;
 }
 
@@ -686,6 +718,26 @@ void NcpSpinel::HandleValueInserted(spinel_prop_key_t aKey, const uint8_t *aBuff
         break;
     }
 #endif // OTBR_ENABLE_SRP_ADVERTISING_PROXY
+#if OTBR_ENABLE_DNSSD_PLAT
+    case SPINEL_PROP_DNSSD_BROWSER:
+    {
+        otPlatDnssdBrowser   browser;
+        const uint8_t       *callbackData;
+        uint16_t             callbackDataSize;
+        std::vector<uint8_t> callbackDataCopy;
+
+        SuccessOrExit(ot::Spinel::DecodeDnssdBrowser(decoder, browser, callbackData, callbackDataSize));
+        callbackDataCopy.assign(callbackData, callbackData + callbackDataSize);
+
+        DnssdPlatform::Get().StartServiceBrowser(browser,
+                                                 std::make_shared<DnssdPlatform::StdBrowseCallback>(
+                                                     [this, callbackDataCopy](const otPlatDnssdBrowseResult &aResult) {
+                                                         SendDnssdBrowseResult(aResult, callbackDataCopy);
+                                                     },
+                                                     mDiscoveryProxyId++));
+        break;
+    }
+#endif // OTBR_ENABLE_DNSSD_PLAT
     case SPINEL_PROP_BACKBONE_ROUTER_MULTICAST_LISTENER:
     {
         const otIp6Address *addr;
@@ -898,6 +950,26 @@ otbrError NcpSpinel::HandleResponseForPropSet(spinel_tid_t      aTid,
         otbrLogInfo("Update dnssd state result: %s", spinel_status_to_cstr(status));
         break;
 
+    case SPINEL_PROP_HOST_POWER_STATE:
+        CallAndClear(mSetHostPowerStateTask, OT_ERROR_NONE);
+        otbrLogInfo("Set Host Power result: %s", spinel_status_to_cstr(status));
+        break;
+
+    case SPINEL_PROP_BORDER_AGENT_EPHEMERAL_KEY_ENABLE:
+        CallAndClear(mEphemeralKeyTask, OT_ERROR_NONE);
+        otbrLogInfo("Set Ephemeral Key Enable result: %s", spinel_status_to_cstr(status));
+        break;
+
+    case SPINEL_PROP_BORDER_AGENT_EPHEMERAL_KEY_ACTIVATE:
+        CallAndClear(mEphemeralKeyTask, OT_ERROR_NONE);
+        otbrLogInfo("Activate Ephemeral Key result: %s", spinel_status_to_cstr(status));
+        break;
+
+    case SPINEL_PROP_BORDER_AGENT_EPHEMERAL_KEY_DEACTIVATE:
+        CallAndClear(mEphemeralKeyTask, OT_ERROR_NONE);
+        otbrLogInfo("Deactivate Ephemeral Key result: %s", spinel_status_to_cstr(status));
+        break;
+
     default:
         VerifyOrExit(aKey == mWaitingKeyTable[aTid], error = OTBR_ERROR_INVALID_STATE);
         break;
@@ -973,6 +1045,13 @@ exit:
     return error;
 }
 
+void NcpSpinel::HandleNcpUnexpectedReset(spinel_status_t aStatus)
+{
+    otbrLogCrit("Unexpected NCP reset: %s", spinel_status_to_cstr(aStatus));
+
+    DieNow("NCP reset detected!");
+}
+
 otbrError NcpSpinel::Ip6MulAddrUpdateSubscription(const otIp6Address &aAddress, bool aIsAdded)
 {
     otbrError    error        = OTBR_ERROR_NONE;
@@ -1046,6 +1125,7 @@ exit:
     {
         FreeTidTableItem(tid);
     }
+
     return error;
 }
 
@@ -1263,6 +1343,25 @@ otError NcpSpinel::SendDnssdResult(otPlatDnssdRequestId        aRequestId,
     return error;
 }
 
+#if OTBR_ENABLE_DNSSD_PLAT
+otError NcpSpinel::SendDnssdBrowseResult(const otPlatDnssdBrowseResult &aResult,
+                                         const std::vector<uint8_t>    &aCallbackData)
+{
+    otError      error        = OT_ERROR_NONE;
+    EncodingFunc encodingFunc = [&aResult, &aCallbackData](ot::Spinel::Encoder &aEncoder) {
+        return EncodeDnssdBrowseResult(aEncoder, aResult, aCallbackData.data(), aCallbackData.size());
+    };
+
+    error = SetProperty(SPINEL_PROP_DNSSD_BROWSE_RESULT, encodingFunc);
+    if (error != OT_ERROR_NONE)
+    {
+        otbrLogWarning("Failed to Send DnssdBrowseResult, %s", otThreadErrorToString(error));
+    }
+
+    return error;
+}
+#endif
+
 otbrError NcpSpinel::SetInfraIf(uint32_t aInfraIfIndex, bool aIsRunning, const std::vector<Ip6Address> &aIp6Addresses)
 {
     otbrError    error        = OTBR_ERROR_NONE;
@@ -1352,6 +1451,96 @@ void NcpSpinel::SetBackboneRouterEnabled(bool aEnabled)
     }
 }
 
+void NcpSpinel::SetHostPowerState(uint8_t aState, AsyncTaskPtr aAsyncTask)
+{
+    otError      error        = OT_ERROR_NONE;
+    EncodingFunc encodingFunc = [aState](ot::Spinel::Encoder &aEncoder) { return aEncoder.WriteUint8(aState); };
+
+    VerifyOrExit(mSetHostPowerStateTask == nullptr, error = OT_ERROR_BUSY);
+    VerifyOrExit(aState <= SPINEL_HOST_POWER_STATE_ONLINE, error = OT_ERROR_INVALID_ARGS);
+
+    SuccessOrExit(error = SetProperty(SPINEL_PROP_HOST_POWER_STATE, encodingFunc));
+    mSetHostPowerStateTask = aAsyncTask;
+
+exit:
+    if (error != OT_ERROR_NONE)
+    {
+        mTaskRunner.Post(
+            [aAsyncTask, error](void) { aAsyncTask->SetResult(error, "Failed to set host power state!"); });
+    }
+}
+
+#if OTBR_ENABLE_EPSKC
+void NcpSpinel::EnableEphemeralKey(bool aEnable, AsyncTaskPtr aAsyncTask)
+{
+    otError      error        = OT_ERROR_NONE;
+    EncodingFunc encodingFunc = [aEnable](ot::Spinel::Encoder &aEncoder) { return aEncoder.WriteBool(aEnable); };
+
+    VerifyOrExit(mEphemeralKeyTask == nullptr, error = OT_ERROR_BUSY);
+
+    SuccessOrExit(error = SetProperty(SPINEL_PROP_BORDER_AGENT_EPHEMERAL_KEY_ENABLE, encodingFunc));
+    mEphemeralKeyTask = aAsyncTask;
+
+exit:
+
+    if (error != OT_ERROR_NONE)
+    {
+        mTaskRunner.Post(
+            [aAsyncTask, error](void) { aAsyncTask->SetResult(error, "Failed to enable ephemeral key!"); });
+    }
+}
+
+void NcpSpinel::ActivateEphemeralKey(const char  *aPskc,
+                                     uint32_t     aDurationMilli,
+                                     uint16_t     aPort,
+                                     AsyncTaskPtr aAsyncTask)
+{
+    otError      error        = OT_ERROR_NONE;
+    EncodingFunc encodingFunc = [aPskc, aDurationMilli, aPort](ot::Spinel::Encoder &aEncoder) {
+        otError error = OT_ERROR_NONE;
+
+        SuccessOrExit(error = aEncoder.WriteUtf8(aPskc));
+        SuccessOrExit(error = aEncoder.WriteUint32(aDurationMilli));
+        SuccessOrExit(error = aEncoder.WriteUint16(aPort));
+
+    exit:
+        return error;
+    };
+
+    VerifyOrExit(mEphemeralKeyTask == nullptr, error = OT_ERROR_BUSY);
+
+    SuccessOrExit(error = SetProperty(SPINEL_PROP_BORDER_AGENT_EPHEMERAL_KEY_ACTIVATE, encodingFunc));
+    mEphemeralKeyTask = aAsyncTask;
+
+exit:
+    if (error != OT_ERROR_NONE)
+    {
+        mTaskRunner.Post(
+            [aAsyncTask, error](void) { aAsyncTask->SetResult(error, "Failed to activate ephemeral key!"); });
+    }
+}
+
+void NcpSpinel::DeactivateEphemeralKey(bool aRetainActiveSession, AsyncTaskPtr aAsyncTask)
+{
+    otError      error        = OT_ERROR_NONE;
+    EncodingFunc encodingFunc = [aRetainActiveSession](ot::Spinel::Encoder &aEncoder) {
+        return aEncoder.WriteBool(aRetainActiveSession);
+    };
+
+    VerifyOrExit(mEphemeralKeyTask == nullptr, error = OT_ERROR_BUSY);
+
+    SuccessOrExit(error = SetProperty(SPINEL_PROP_BORDER_AGENT_EPHEMERAL_KEY_DEACTIVATE, encodingFunc));
+    mEphemeralKeyTask = aAsyncTask;
+
+exit:
+    if (error != OT_ERROR_NONE)
+    {
+        mTaskRunner.Post(
+            [aAsyncTask, error](void) { aAsyncTask->SetResult(error, "Failed to deactivate ephemeral key!"); });
+    }
+}
+#endif // OTBR_ENABLE_EPSKC
+
 otDeviceRole NcpSpinel::SpinelRoleToDeviceRole(spinel_net_role_t aRole)
 {
     otDeviceRole role = OT_DEVICE_ROLE_DISABLED;
@@ -1380,6 +1569,44 @@ otDeviceRole NcpSpinel::SpinelRoleToDeviceRole(spinel_net_role_t aRole)
 
     return role;
 }
+
+#if OTBR_ENABLE_DHCP6_PD && OTBR_ENABLE_BORDER_ROUTING
+void NcpSpinel::BorderRoutingSetDhcp6PdEnabled(bool aEnabled)
+{
+    otError      error;
+    EncodingFunc encodingFunc = [aEnabled](ot::Spinel::Encoder &aEncoder) { return aEncoder.WriteBool(aEnabled); };
+
+    error = SetProperty(SPINEL_PROP_BORDER_ROUTER_DHCP6_PD_ENABLE, encodingFunc);
+    if (error != OT_ERROR_NONE)
+    {
+        otbrLogWarning("Failed to call BorderRoutingSetDhcp6PdEnabled, %s", otThreadErrorToString(error));
+    }
+}
+
+otbrError NcpSpinel::BorderRoutingProcessDhcp6PdPrefix(const otBorderRoutingPrefixTableEntry *aPrefixInfo)
+{
+    otbrError    error        = OTBR_ERROR_NONE;
+    EncodingFunc encodingFunc = [aPrefixInfo](ot::Spinel::Encoder &aEncoder) {
+        otError error = OT_ERROR_NONE;
+
+        // Write prefix and prefix length
+        SuccessOrExit(error = aEncoder.WriteIp6Address(aPrefixInfo->mPrefix.mPrefix));
+        SuccessOrExit(error = aEncoder.WriteUint8(aPrefixInfo->mPrefix.mLength));
+
+        // Write valid and preferred lifetimes
+        SuccessOrExit(error = aEncoder.WriteUint32(aPrefixInfo->mValidLifetime));
+        SuccessOrExit(error = aEncoder.WriteUint32(aPrefixInfo->mPreferredLifetime));
+
+    exit:
+        return error;
+    };
+
+    SuccessOrExit(SetProperty(SPINEL_PROP_BORDER_ROUTER_DHCP6_PD_PREFIX, encodingFunc), error = OTBR_ERROR_OPENTHREAD);
+
+exit:
+    return error;
+}
+#endif // OTBR_ENABLE_DHCP6_PD && OTBR_ENABLE_BORDER_ROUTING
 
 } // namespace Host
 } // namespace otbr

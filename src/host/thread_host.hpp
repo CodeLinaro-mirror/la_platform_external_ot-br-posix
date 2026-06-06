@@ -131,9 +131,20 @@ public:
     using DeviceRoleHandler                        = std::function<void(otError, otDeviceRole)>;
     using ThreadStateChangedCallback               = std::function<void(otChangedFlags)>;
     using ThreadEnabledStateCallback               = std::function<void(ThreadEnabledState)>;
+    using ThreadRoleChangedCallback                = std::function<void(otDeviceRole)>;
     using BorderAgentMeshCoPServiceChangedCallback = std::function<void(bool, uint16_t, const uint8_t *, uint16_t)>;
     using EphemeralKeyStateChangedCallback         = std::function<void(otBorderAgentEphemeralKeyState, uint16_t)>;
-    using UdpForwardToHostCallback = std::function<void(const uint8_t *, uint16_t, const otIp6Address &, uint16_t)>;
+    /**
+     * Callback for forwarding UDP packets to the host.
+     *
+     * @param[in] aPayload         Pointer to the UDP payload.
+     * @param[in] aPayloadLength   Length of the UDP payload.
+     * @param[in] aPeerAddress     IPv6 address of the peer.
+     * @param[in] aPeerPort        UDP port of the peer.
+     * @param[in] aLocalPort       Local UDP port (on the Thread side).
+     */
+    using UdpForwardToHostCallback =
+        std::function<void(const uint8_t *, uint16_t, const otIp6Address &, uint16_t, uint16_t)>;
     using BackboneRouterMulticastListenerCallback =
         std::function<void(otBackboneRouterMulticastListenerEvent, Ip6Address)>;
     using BackboneRouterStateChangedCallback = std::function<void(otBackboneRouterState)>;
@@ -154,6 +165,7 @@ public:
      * @param[in]   aBackboneInterfaceName  The Backbone network interface name.
      * @param[in]   aDryRun                 TRUE to indicate dry-run mode. FALSE otherwise.
      * @param[in]   aEnableAutoAttach       Whether or not to automatically attach to the saved network.
+     * @param[in]   aDataPath               Path of directory to store data.
      *
      * @returns Non-null OpenThread Controller instance.
      */
@@ -161,7 +173,8 @@ public:
                                               const std::vector<const char *> &aRadioUrls,
                                               const char                      *aBackboneInterfaceName,
                                               bool                             aDryRun,
-                                              bool                             aEnableAutoAttach);
+                                              bool                             aEnableAutoAttach,
+                                              const char                      *aDataPath = "");
 
     /**
      * This method joins this device to the network specified by @p aActiveOpDatasetTlvs.
@@ -280,6 +293,17 @@ public:
      */
     virtual void AddEphemeralKeyStateChangedCallback(EphemeralKeyStateChangedCallback aCallback) = 0;
 
+#if OTBR_ENABLE_BORDER_AGENT && !OTBR_ENABLE_BORDER_AGENT_MESHCOP_SERVICE
+    /**
+     * This method sets or updates the Border Agent Vendor TXT Data.
+     *
+     * This is then passed to OpenThread stack to be included in the advertised `meshcop` service TXT Data.
+     *
+     * @param[in] aVendorTxtData   The encoded vendor TXT Data.
+     */
+    virtual void SetBorderAgentVendorTxtData(const std::vector<uint8_t> &aVendorTxtData) = 0;
+#endif
+
     /**
      * This methods a callback for the Thread stack to forward UDP packet to the host.
      *
@@ -326,6 +350,34 @@ public:
      * @returns A pointer to the Thread network interface name string.
      */
     virtual const char *GetInterfaceName(void) const = 0;
+
+#ifndef OTBR_VENDOR_NAME
+    /**
+     * This method sets the vendor name.
+     *
+     * @param[in] aVendorName   The vendor name.
+     *
+     * @retval OT_ERROR_NONE             Successfully set the vendor name.
+     * @retval OT_ERROR_INVALID_ARGS     @p aVendorName is not valid (too long or not UTF8).
+     * @retval OT_ERROR_INVALID_STATE    otInstance is in invalid state.
+     * @retval OT_ERROR_NOT_IMPLEMENTED  Not implemented.
+     */
+    virtual otError SetVendorName(const char *aVendorName) = 0;
+#endif
+
+#ifndef OTBR_PRODUCT_NAME
+    /**
+     * This method sets the vendor model.
+     *
+     * @param[in] aVendorModel   The vendor model.
+     *
+     * @retval OT_ERROR_NONE             Successfully set the vendor model.
+     * @retval OT_ERROR_INVALID_ARGS     @p aVendorModel is not valid (too long or not UTF8).
+     * @retval OT_ERROR_INVALID_STATE    otInstance is in invalid state.
+     * @retval OT_ERROR_NOT_IMPLEMENTED  Not implemented.
+     */
+    virtual otError SetVendorModel(const char *aVendorModel) = 0;
+#endif
 
     /**
      * Initializes the Thread controller.

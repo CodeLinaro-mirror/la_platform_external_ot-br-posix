@@ -31,9 +31,8 @@
 #include "common/api_strings.hpp"
 #include "common/byteswap.hpp"
 #include "common/code_utils.hpp"
-#include "dbus/common/constants.hpp"
 #include "dbus/server/dbus_agent.hpp"
-#include "utils/thread_helper.hpp"
+#include "host/thread_helper.hpp"
 
 using std::placeholders::_1;
 using std::placeholders::_2;
@@ -46,6 +45,9 @@ DBusThreadObjectNcp::DBusThreadObjectNcp(DBusConnection            &aConnection,
                                          const DependentComponents &aDeps)
     : DBusObject(&aConnection, OTBR_DBUS_OBJECT_PREFIX + aInterfaceName)
     , mHost(static_cast<Host::NcpHost &>(aDeps.mHost))
+#if OTBR_ENABLE_BORDER_AGENT
+    , mBorderAgent(aDeps.mBorderAgent)
+#endif
 {
 }
 
@@ -64,6 +66,16 @@ otbrError DBusThreadObjectNcp::Init(void)
                    std::bind(&DBusThreadObjectNcp::LeaveHandler, this, _1));
     RegisterMethod(OTBR_DBUS_THREAD_INTERFACE, OTBR_DBUS_SCHEDULE_MIGRATION_METHOD,
                    std::bind(&DBusThreadObjectNcp::ScheduleMigrationHandler, this, _1));
+    RegisterMethod(OTBR_DBUS_THREAD_INTERFACE, OTBR_DBUS_HOST_POWER_STATE_METHOD,
+                   std::bind(&DBusThreadObjectNcp::HostPowerStateHandler, this, _1));
+#if OTBR_ENABLE_EPSKC
+    RegisterMethod(OTBR_DBUS_THREAD_INTERFACE, OTBR_DBUS_PROPERTY_EPHEMERAL_KEY_ENABLED,
+                   std::bind(&DBusThreadObjectNcp::EnableEphemeralKeyModeHandler, this, _1));
+    RegisterMethod(OTBR_DBUS_THREAD_INTERFACE, OTBR_DBUS_ACTIVATE_EPHEMERAL_KEY_MODE_METHOD,
+                   std::bind(&DBusThreadObjectNcp::ActivateEphemeralKeyModeHandler, this, _1));
+    RegisterMethod(OTBR_DBUS_THREAD_INTERFACE, OTBR_DBUS_DEACTIVATE_EPHEMERAL_KEY_MODE_METHOD,
+                   std::bind(&DBusThreadObjectNcp::DeactivateEphemeralKeyModeHandler, this, _1));
+#endif
 
     SuccessOrExit(error = Signal(OTBR_DBUS_THREAD_INTERFACE, OTBR_DBUS_SIGNAL_READY, std::make_tuple()));
 exit:
@@ -146,7 +158,7 @@ void DBusThreadObjectNcp::ScheduleMigrationHandler(DBusRequest &aRequest)
     std::copy(dataset.begin(), dataset.end(), pendingOpDatasetTlvs.mTlvs);
     pendingOpDatasetTlvs.mLength = dataset.size();
 
-    SuccessOrExit(error = agent::ThreadHelper::ProcessDatasetForMigration(pendingOpDatasetTlvs, delayInMilli));
+    SuccessOrExit(error = Host::ThreadHelper::ProcessDatasetForMigration(pendingOpDatasetTlvs, delayInMilli));
 
     mHost.ScheduleMigration(pendingOpDatasetTlvs, [aRequest](otError aError, const std::string &aErrorInfo) mutable {
         OT_UNUSED_VARIABLE(aErrorInfo);
@@ -159,6 +171,101 @@ exit:
         aRequest.ReplyOtResult(error);
     }
 }
+
+void DBusThreadObjectNcp::HostPowerStateHandler(DBusRequest &aRequest)
+{
+    otError error = OT_ERROR_NONE;
+    uint8_t state = 0;
+    auto    args  = std::tie(state);
+
+    SuccessOrExit(DBusMessageToTuple(*aRequest.GetMessage(), args), error = OT_ERROR_INVALID_ARGS);
+
+    mHost.SetHostPowerState(state, [aRequest](otError aError, const std::string &aErrorInfo) mutable {
+        OT_UNUSED_VARIABLE(aErrorInfo);
+        aRequest.ReplyOtResult(aError);
+    });
+
+exit:
+    if (error != OT_ERROR_NONE)
+    {
+        aRequest.ReplyOtResult(error);
+    }
+}
+
+#if OTBR_ENABLE_EPSKC
+void DBusThreadObjectNcp::EnableEphemeralKeyModeHandler(DBusRequest &aRequest)
+{
+    otError error = OT_ERROR_NONE;
+    bool    enable;
+    auto    args = std::tie(enable);
+
+    SuccessOrExit(DBusMessageToTuple(*aRequest.GetMessage(), args), error = OT_ERROR_INVALID_ARGS);
+
+    mHost.EnableEphemeralKey(enable, [aRequest](otError aError, const std::string &aErrorInfo) mutable {
+        OT_UNUSED_VARIABLE(aErrorInfo);
+        aRequest.ReplyOtResult(aError);
+    });
+exit:
+    if (error != OT_ERROR_NONE)
+    {
+        aRequest.ReplyOtResult(error);
+    }
+}
+
+void DBusThreadObjectNcp::ActivateEphemeralKeyModeHandler(DBusRequest &aRequest)
+{
+    otError     error    = OT_ERROR_NONE;
+    uint32_t    lifetime = 0;
+    std::string ePskc;
+    auto        args = std::tie(lifetime);
+
+    SuccessOrExit(DBusMessageToTuple(*aRequest.GetMessage(), args), error = OT_ERROR_INVALID_ARGS);
+
+    VerifyOrExit(lifetime <= OT_BORDER_AGENT_MAX_EPHEMERAL_KEY_TIMEOUT, error = OT_ERROR_INVALID_ARGS);
+    SuccessOrExit(mBorderAgent.CreateEphemeralKey(ePskc), error = OT_ERROR_INVALID_ARGS);
+    otbrLogInfo("Created Ephemeral Key: %s", ePskc.c_str());
+
+    mHost.ActivateEphemeralKey(ePskc.c_str(), lifetime, OTBR_CONFIG_BORDER_AGENT_MESHCOP_E_UDP_PORT,
+                               [aRequest, ePskc](otError aError, const std::string &aErrorInfo) mutable {
+                                   OT_UNUSED_VARIABLE(aErrorInfo);
+                                   if (aError != OT_ERROR_NONE)
+                                   {
+                                       aRequest.ReplyOtResult(aError);
+                                   }
+                                   else
+                                   {
+                                       aRequest.Reply(std::tie(ePskc));
+                                   }
+                               });
+
+exit:
+    if (error != OT_ERROR_NONE)
+    {
+        aRequest.ReplyOtResult(error);
+    }
+}
+
+void DBusThreadObjectNcp::DeactivateEphemeralKeyModeHandler(DBusRequest &aRequest)
+{
+    otError error = OT_ERROR_NONE;
+    bool    retain_active_session;
+    auto    args = std::tie(retain_active_session);
+
+    SuccessOrExit(DBusMessageToTuple(*aRequest.GetMessage(), args), error = OT_ERROR_INVALID_ARGS);
+
+    mHost.DeactivateEphemeralKey(retain_active_session,
+                                 [aRequest](otError aError, const std::string &aErrorInfo) mutable {
+                                     OT_UNUSED_VARIABLE(aErrorInfo);
+                                     aRequest.ReplyOtResult(aError);
+                                 });
+
+exit:
+    if (error != OT_ERROR_NONE)
+    {
+        aRequest.ReplyOtResult(error);
+    }
+}
+#endif
 
 } // namespace DBus
 } // namespace otbr

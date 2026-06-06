@@ -35,6 +35,10 @@
 
 #if defined(OTBR_CONFIG_FILE)
 #include OTBR_CONFIG_FILE
+#elif defined(OTBR_USER_CONFIG_HEADER_ENABLE) && OTBR_USER_CONFIG_HEADER_ENABLE
+// This configuration header file should be provided by the user when
+// OTBR_USER_CONFIG_HEADER_ENABLE is defined to 1.
+#include "ot-br-posix-user-config.h"
 #endif
 
 /**
@@ -62,6 +66,16 @@
  */
 #ifndef OTBR_CONFIG_CLI_MAX_LINE_LENGTH
 #define OTBR_CONFIG_CLI_MAX_LINE_LENGTH 640
+#endif
+
+/**
+ * @def OTBR_CONFIG_BORDER_AGENT_MESHCOP_E_UDP_PORT
+ *
+ * Specifies the border agent UDP port for meshcop-e service.
+ * If zero, an ephemeral port will be used.
+ */
+#ifndef OTBR_CONFIG_BORDER_AGENT_MESHCOP_E_UDP_PORT
+#define OTBR_CONFIG_BORDER_AGENT_MESHCOP_E_UDP_PORT 0
 #endif
 
 #endif // OTBR_CONFIG_H_

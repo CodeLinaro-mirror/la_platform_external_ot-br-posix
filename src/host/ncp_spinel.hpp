@@ -40,6 +40,10 @@
 #include <vector>
 
 #include <openthread/backbone_router_ftd.h>
+#include <openthread/border_agent.h>
+#if OTBR_ENABLE_DHCP6_PD && OTBR_ENABLE_BORDER_ROUTING
+#include <openthread/border_routing.h>
+#endif
 #include <openthread/dataset.h>
 #include <openthread/error.h>
 #include <openthread/link.h>
@@ -108,10 +112,21 @@ public:
     using InfraIfSendIcmp6NdCallback = std::function<void(uint32_t, const otIp6Address &, const uint8_t *, uint16_t)>;
     using BorderAgentMeshCoPServiceChangedCallback = std::function<void(bool, uint16_t, const uint8_t *, uint16_t)>;
     using CliDaemonOutputCallback                  = std::function<void(const char *)>;
-    using UdpForwardSendCallback = std::function<void(const uint8_t *, uint16_t, const otIp6Address &, uint16_t)>;
+    /**
+     * Callback for forwarding UDP packets to the host.
+     *
+     * @param[in] aPayload         Pointer to the UDP payload.
+     * @param[in] aPayloadLength   Length of the UDP payload.
+     * @param[in] aPeerAddress     IPv6 address of the peer.
+     * @param[in] aPeerPort        UDP port of the peer.
+     * @param[in] aLocalPort       Local UDP port (on the Thread side).
+     */
+    using UdpForwardSendCallback =
+        std::function<void(const uint8_t *, uint16_t, const otIp6Address &, uint16_t, uint16_t)>;
     using BackboneRouterMulticastListenerCallback =
         std::function<void(otBackboneRouterMulticastListenerEvent, Ip6Address)>;
     using BackboneRouterStateChangedCallback = std::function<void(otBackboneRouterState)>;
+    using EphemeralKeyStateChangedCallback   = std::function<void(otBorderAgentEphemeralKeyState, uint16_t)>;
 
     /**
      * Constructor.
@@ -338,17 +353,16 @@ public:
      * @param[in] aState  The dnssd state.
      */
     void DnssdSetState(Mdns::Publisher::State aState);
+#endif // OTBR_ENABLE_SRP_ADVERTISING_PROXY
 
+#if OTBR_ENABLE_MDNS
     /**
      * This method sets the mDNS Publisher object.
      *
      * @param[in] aPublisher  A pointer to the mDNS Publisher object.
      */
-    void SetMdnsPublisher(otbr::Mdns::Publisher *aPublisher)
-    {
-        mPublisher = aPublisher;
-    }
-#endif // OTBR_ENABLE_SRP_ADVERTISING_PROXY
+    void SetMdnsPublisher(otbr::Mdns::Publisher *aPublisher) { mPublisher = aPublisher; }
+#endif
 
     /**
      * This method sets a callback that will be invoked when there are any changes on the MeshCoP service from
@@ -357,6 +371,14 @@ public:
      * @param[in] aCallback  The callback function.
      */
     void SetBorderAgentMeshCoPServiceChangedCallback(const BorderAgentMeshCoPServiceChangedCallback &aCallback);
+
+    /**
+     * This method sets a callback that will be invoked when there are any changes on the Ephemeral Key state on
+     * Thread core.
+     *
+     * @param[in] aCallback  The callback function.
+     */
+    void AddEphemeralKeyStateChangedCallback(const EphemeralKeyStateChangedCallback &aCallback);
 
     /**
      * This method forwards a UDP packet to the NCP.
@@ -378,10 +400,7 @@ public:
      *
      * @param[in] aCallback    The callback to send the UDP packet to the remote side.
      */
-    void SetUdpForwardSendCallback(UdpForwardSendCallback aCallback)
-    {
-        mUdpForwardSendCallback = aCallback;
-    }
+    void SetUdpForwardSendCallback(UdpForwardSendCallback aCallback) { mUdpForwardSendCallback = aCallback; }
 
     /**
      * This method enables/disables the Backbone Router.
@@ -409,6 +428,66 @@ public:
     {
         mBackboneRouterMulticastListenerCallback = aCallback;
     }
+
+    /**
+     * This method sets the Host Power state on the NCP.
+     *
+     * @param[in] aState  The Host Power state.
+     */
+    void SetHostPowerState(uint8_t aState, AsyncTaskPtr aAsyncTask);
+
+#if OTBR_ENABLE_EPSKC
+    /**
+     * Enables or disables the Ephemeral Key on the NCP.
+     *
+     * This method instructs the NCP to enable or disable the ephemeral key functionality.
+     *
+     * @param[in] aEnable      TRUE to enable and FALSE to disable.
+     * @param[in] aAsyncTask   The async task pointer to receive the result of this operation.
+     */
+    void EnableEphemeralKey(bool aEnable, AsyncTaskPtr aAsyncTask);
+
+    /**
+     * Activates the Ephemeral Key on the NCP.
+     *
+     * This method instructs the NCP to activate an ephemeral key for secure operations.
+     *
+     * @param[in] aPskc             The null-terminated PSKc string to use as the ephemeral key.
+     * @param[in] aDurationMilli    The duration (in milliseconds) for which the ephemeral key should be active.
+     * @param[in] aPort             The UDP port on which the ephemeral key is to be used.
+     * @param[in] aAsyncTask        The async task pointer to receive the result of this operation.
+     */
+    void ActivateEphemeralKey(const char *aPskc, uint32_t aDurationMilli, uint16_t aPort, AsyncTaskPtr aAsyncTask);
+
+    /**
+     * Deactivates the Ephemeral Key on the NCP.
+     *
+     * This method instructs the NCP to deactivate the currently active ephemeral key.
+     *
+     * @param[in] aRetainActiveSession  TRUE to retain the active session, FALSE to terminate it.
+     * @param[in] aAsyncTask            The async task pointer to receive the result of this operation.
+     */
+    void DeactivateEphemeralKey(bool aRetainActiveSession, AsyncTaskPtr aAsyncTask);
+#endif // OTBR_ENABLE_EPSKC
+
+#if OTBR_ENABLE_DHCP6_PD && OTBR_ENABLE_BORDER_ROUTING
+    /**
+     * This method enables/disables the DHCP6 PD on NCP.
+     *
+     * @param[in] aEnabled  A boolean to enable/disable the DHCP6 PD.
+     */
+    void BorderRoutingSetDhcp6PdEnabled(bool aEnabled);
+
+    /**
+     * This method processes a DHCP6 PD prefix by sending it to the NCP via SPINEL.
+     *
+     * @param[in] aPrefixInfo  A pointer to the prefix information structure containing all fields.
+     *
+     * @retval OTBR_ERROR_NONE        The prefix was sent successfully.
+     * @retval OTBR_ERROR_OPENTHREAD  Failed to encode or send the SPINEL command.
+     */
+    otbrError BorderRoutingProcessDhcp6PdPrefix(const otBorderRoutingPrefixTableEntry *aPrefixInfo);
+#endif
 
 private:
     using FailureHandler = std::function<void(otError)>;
@@ -469,6 +548,7 @@ private:
                                           spinel_prop_key_t aKey,
                                           const uint8_t    *aData,
                                           uint16_t          aLength);
+    void      HandleNcpUnexpectedReset(spinel_status_t aStatus);
 
     spinel_tid_t GetNextTid(void);
     void         FreeTidTableItem(spinel_tid_t aTid);
@@ -501,6 +581,9 @@ private:
                                   uint16_t            &aPeerPort,
                                   uint16_t            &aLocalPort);
     otError SendDnssdResult(otPlatDnssdRequestId aRequestId, const std::vector<uint8_t> &aCallbackData, otError aError);
+#if OTBR_ENABLE_DNSSD_PLAT
+    otError SendDnssdBrowseResult(const otPlatDnssdBrowseResult &aResult, const std::vector<uint8_t> &aCallbackData);
+#endif
 
     ot::Spinel::SpinelDriver *mSpinelDriver;
     uint16_t                  mCmdTidsInUse; ///< Used transaction ids.
@@ -519,8 +602,11 @@ private:
     TaskRunner mTaskRunner;
 
     PropsObserver *mPropsObserver;
-#if OTBR_ENABLE_SRP_ADVERTISING_PROXY
+#if OTBR_ENABLE_MDNS
     otbr::Mdns::Publisher *mPublisher;
+#endif
+#if OTBR_ENABLE_DNSSD_PLAT
+    uint64_t mDiscoveryProxyId;
 #endif
 
     AsyncTaskPtr mDatasetSetActiveTask;
@@ -529,6 +615,8 @@ private:
     AsyncTaskPtr mThreadSetEnabledTask;
     AsyncTaskPtr mThreadDetachGracefullyTask;
     AsyncTaskPtr mThreadErasePersistentInfoTask;
+    AsyncTaskPtr mSetHostPowerStateTask;
+    AsyncTaskPtr mEphemeralKeyTask;
 
     Ip6AddressTableCallback                  mIp6AddressTableCallback;
     Ip6MulticastAddressTableCallback         mIp6MulticastAddressTableCallback;
@@ -540,6 +628,7 @@ private:
     UdpForwardSendCallback                   mUdpForwardSendCallback;
     BackboneRouterStateChangedCallback       mBackboneRouterStateChangedCallback;
     BackboneRouterMulticastListenerCallback  mBackboneRouterMulticastListenerCallback;
+    EphemeralKeyStateChangedCallback         mEphemeralKeyStateChangedCallback;
 };
 
 } // namespace Host

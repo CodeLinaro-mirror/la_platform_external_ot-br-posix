@@ -142,6 +142,10 @@ void NcpHost::Init(void)
     mNcpSpinel.SrpServerSetEnabled(/* aEnabled */ true);
 #endif
 #endif
+
+#if OTBR_ENABLE_DHCP6_PD && OTBR_ENABLE_BORDER_ROUTING
+    mNcpSpinel.BorderRoutingSetDhcp6PdEnabled(true);
+#endif
     mIsInitialized = true;
 }
 
@@ -253,6 +257,55 @@ void NcpHost::AddThreadEnabledStateChangedCallback(ThreadEnabledStateCallback aC
     OT_UNUSED_VARIABLE(aCallback);
 }
 
+void NcpHost::SetHostPowerState(uint8_t aState, const AsyncResultReceiver &aReceiver)
+{
+    AsyncTaskPtr task;
+    auto errorHandler = [aReceiver](otError aError, const std::string &aErrorInfo) { aReceiver(aError, aErrorInfo); };
+
+    task = std::make_shared<AsyncTask>(errorHandler);
+    task->First([this, aState](AsyncTaskPtr aNext) { mNcpSpinel.SetHostPowerState(aState, std::move(aNext)); });
+    task->Run();
+}
+
+#if OTBR_ENABLE_EPSKC
+void NcpHost::EnableEphemeralKey(bool aEnable, const AsyncResultReceiver &aReceiver)
+{
+    AsyncTaskPtr task;
+    auto errorHandler = [aReceiver](otError aError, const std::string &aErrorInfo) { aReceiver(aError, aErrorInfo); };
+
+    task = std::make_shared<AsyncTask>(errorHandler);
+    task->First([this, aEnable](AsyncTaskPtr aNext) { mNcpSpinel.EnableEphemeralKey(aEnable, std::move(aNext)); });
+    task->Run();
+}
+
+void NcpHost::ActivateEphemeralKey(const char                *aPskc,
+                                   uint32_t                   aDuration,
+                                   uint16_t                   aPort,
+                                   const AsyncResultReceiver &aReceiver)
+{
+    AsyncTaskPtr task;
+    auto errorHandler = [aReceiver](otError aError, const std::string &aErrorInfo) { aReceiver(aError, aErrorInfo); };
+
+    task = std::make_shared<AsyncTask>(errorHandler);
+    task->First([this, aPskc, aDuration, aPort](AsyncTaskPtr aNext) {
+        mNcpSpinel.ActivateEphemeralKey(aPskc, aDuration, aPort, std::move(aNext));
+    });
+    task->Run();
+}
+
+void NcpHost::DeactivateEphemeralKey(bool aRetainActiveSession, const AsyncResultReceiver &aReceiver)
+{
+    AsyncTaskPtr task;
+    auto errorHandler = [aReceiver](otError aError, const std::string &aErrorInfo) { aReceiver(aError, aErrorInfo); };
+
+    task = std::make_shared<AsyncTask>(errorHandler);
+    task->First([this, aRetainActiveSession](AsyncTaskPtr aNext) {
+        mNcpSpinel.DeactivateEphemeralKey(aRetainActiveSession, std::move(aNext));
+    });
+    task->Run();
+}
+#endif // OTBR_ENABLE_EPSKC
+
 #if OTBR_ENABLE_BACKBONE_ROUTER
 void NcpHost::SetBackboneRouterEnabled(bool aEnabled)
 {
@@ -277,8 +330,34 @@ void NcpHost::SetBorderAgentMeshCoPServiceChangedCallback(BorderAgentMeshCoPServ
 
 void NcpHost::AddEphemeralKeyStateChangedCallback(EphemeralKeyStateChangedCallback aCallback)
 {
-    OTBR_UNUSED_VARIABLE(aCallback);
+    mNcpSpinel.AddEphemeralKeyStateChangedCallback(aCallback);
 }
+
+#if OTBR_ENABLE_BORDER_AGENT && !OTBR_ENABLE_BORDER_AGENT_MESHCOP_SERVICE
+void NcpHost::SetBorderAgentVendorTxtData(const std::vector<uint8_t> &aVendorTxtData)
+{
+    // To be implemented
+    OTBR_UNUSED_VARIABLE(aVendorTxtData);
+}
+#endif
+
+#ifndef OTBR_VENDOR_NAME
+otError NcpHost::SetVendorName(const char *aVendorName)
+{
+    // TODO: Implement SetVendorName under NCP mode.
+    OTBR_UNUSED_VARIABLE(aVendorName);
+    return OT_ERROR_NOT_IMPLEMENTED;
+}
+#endif
+
+#ifndef OTBR_PRODUCT_NAME
+otError NcpHost::SetVendorModel(const char *aVendorModel)
+{
+    // TODO: Implement SetVendorModel under NCP mode.
+    OTBR_UNUSED_VARIABLE(aVendorModel);
+    return OT_ERROR_NOT_IMPLEMENTED;
+}
+#endif
 
 void NcpHost::Process(const MainloopContext &aMainloop)
 {
@@ -299,12 +378,14 @@ void NcpHost::Update(MainloopContext &aMainloop)
     mCliDaemon.UpdateFdSet(aMainloop);
 }
 
-#if OTBR_ENABLE_SRP_ADVERTISING_PROXY
+#if OTBR_ENABLE_MDNS
 void NcpHost::SetMdnsPublisher(Mdns::Publisher *aPublisher)
 {
     mNcpSpinel.SetMdnsPublisher(aPublisher);
 }
+#endif
 
+#if OTBR_ENABLE_SRP_ADVERTISING_PROXY
 void NcpHost::HandleMdnsState(Mdns::Publisher::State aState)
 {
     mNcpSpinel.DnssdSetState(aState);
@@ -371,6 +452,13 @@ otbrError NcpHost::HandleIcmp6Nd(uint32_t          aInfraIfIndex,
 {
     return mNcpSpinel.HandleIcmp6Nd(aInfraIfIndex, aIp6Address, aData, aDataLen);
 }
+
+#if OTBR_ENABLE_DHCP6_PD && OTBR_ENABLE_BORDER_ROUTING
+otbrError NcpHost::BorderRoutingProcessDhcp6PdPrefix(const otBorderRoutingPrefixTableEntry *aPrefixInfo)
+{
+    return mNcpSpinel.BorderRoutingProcessDhcp6PdPrefix(aPrefixInfo);
+}
+#endif // OTBR_ENABLE_DHCP6_PD && OTBR_ENABLE_BORDER_ROUTING
 
 } // namespace Host
 } // namespace otbr

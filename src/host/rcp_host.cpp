@@ -43,6 +43,7 @@
 #include <openthread/link_metrics.h>
 #include <openthread/logging.h>
 #include <openthread/nat64.h>
+#include <openthread/netdiag.h>
 #include <openthread/srp_server.h>
 #include <openthread/tasklet.h>
 #include <openthread/thread.h>
@@ -128,7 +129,8 @@ RcpHost::RcpHost(const char                      *aInterfaceName,
                  const std::vector<const char *> &aRadioUrls,
                  const char                      *aBackboneInterfaceName,
                  bool                             aDryRun,
-                 bool                             aEnableAutoAttach)
+                 bool                             aEnableAutoAttach,
+                 const char                      *aDataPath)
     : mInstance(nullptr)
     , mEnableAutoAttach(aEnableAutoAttach)
     , mThreadEnabledState(ThreadEnabledState::kStateDisabled)
@@ -140,6 +142,11 @@ RcpHost::RcpHost(const char                      *aInterfaceName,
     mConfig.mInterfaceName         = aInterfaceName;
     mConfig.mBackboneInterfaceName = aBackboneInterfaceName;
     mConfig.mDryRun                = aDryRun;
+
+    if (aDataPath != nullptr && strlen(aDataPath) > 0)
+    {
+        mConfig.mDataPath = aDataPath;
+    }
 
     for (const char *url : aRadioUrls)
     {
@@ -248,7 +255,7 @@ void RcpHost::Init(void)
     {
         otError result = otSetStateChangedCallback(mInstance, &RcpHost::HandleStateChanged, this);
 
-        agent::ThreadHelper::LogOpenThreadResult("Set state callback", result);
+        ThreadHelper::LogOpenThreadResult("Set state callback", result);
         VerifyOrExit(result == OT_ERROR_NONE, error = OTBR_ERROR_OPENTHREAD);
     }
 
@@ -290,7 +297,7 @@ void RcpHost::Init(void)
     otBorderAgentSetMeshCoPServiceChangedCallback(mInstance, RcpHost::HandleMeshCoPServiceChanged, this);
     otBorderAgentEphemeralKeySetCallback(mInstance, RcpHost::HandleEpskcStateChanged, this);
 
-    mThreadHelper = MakeUnique<otbr::agent::ThreadHelper>(mInstance, this);
+    mThreadHelper = MakeUnique<ThreadHelper>(mInstance, this);
 
     OtNetworkProperties::SetInstance(mInstance);
 
@@ -345,6 +352,7 @@ void RcpHost::Deinit(void)
     OtNetworkProperties::SetInstance(nullptr);
     mThreadStateChangedCallbacks.clear();
     mThreadEnabledStateChangedCallbacks.clear();
+    mThreadRoleChangedCallbacks.clear();
     mResetHandlers.clear();
 
     mJoinReceiver              = nullptr;
@@ -364,10 +372,19 @@ void RcpHost::HandleStateChanged(otChangedFlags aFlags)
 
     mThreadHelper->StateChangedCallback(aFlags);
 
-    if ((aFlags & OT_CHANGED_THREAD_ROLE) && IsAttached() && mJoinReceiver != nullptr)
+    if (aFlags & OT_CHANGED_THREAD_ROLE)
     {
-        otbrLogInfo("Join succeeded");
-        SafeInvokeAndClear(mJoinReceiver, OT_ERROR_NONE, "Join succeeded");
+        otDeviceRole role = GetDeviceRole();
+        for (auto &callback : mThreadRoleChangedCallbacks)
+        {
+            callback(role);
+        }
+
+        if (IsAttached() && mJoinReceiver != nullptr)
+        {
+            otbrLogInfo("Join succeeded");
+            SafeInvokeAndClear(mJoinReceiver, OT_ERROR_NONE, "Join succeeded");
+        }
     }
 }
 
@@ -421,6 +438,11 @@ void RcpHost::AddThreadStateChangedCallback(ThreadStateChangedCallback aCallback
 void RcpHost::AddThreadEnabledStateChangedCallback(ThreadEnabledStateCallback aCallback)
 {
     mThreadEnabledStateChangedCallbacks.push_back(aCallback);
+}
+
+void RcpHost::AddThreadRoleChangedCallback(ThreadRoleChangedCallback aCallback)
+{
+    mThreadRoleChangedCallbacks.push_back(aCallback);
 }
 
 #if OTBR_ENABLE_BACKBONE_ROUTER
@@ -885,6 +907,38 @@ void RcpHost::AddEphemeralKeyStateChangedCallback(EphemeralKeyStateChangedCallba
 {
     mEphemeralKeyStateChangedCallbacks.push_back(aCallback);
 }
+
+#if OTBR_ENABLE_BORDER_AGENT && !OTBR_ENABLE_BORDER_AGENT_MESHCOP_SERVICE
+void RcpHost::SetBorderAgentVendorTxtData(const std::vector<uint8_t> &aVendorTxtData)
+{
+    VerifyOrExit(mInstance != nullptr);
+    otBorderAgentSetVendorTxtData(mInstance, aVendorTxtData.data(), aVendorTxtData.size());
+exit:
+    return;
+}
+#endif
+
+#ifndef OTBR_VENDOR_NAME
+otError RcpHost::SetVendorName(const char *aVendorName)
+{
+    otError error = OT_ERROR_NONE;
+    VerifyOrExit(mInstance != nullptr, error = OT_ERROR_INVALID_STATE);
+    SuccessOrExit(error = otThreadSetVendorName(mInstance, aVendorName));
+exit:
+    return error;
+}
+#endif
+
+#ifndef OTBR_PRODUCT_NAME
+otError RcpHost::SetVendorModel(const char *aVendorModel)
+{
+    otError error = OT_ERROR_NONE;
+    VerifyOrExit(mInstance != nullptr, error = OT_ERROR_INVALID_STATE);
+    SuccessOrExit(error = otThreadSetVendorModel(mInstance, aVendorModel));
+exit:
+    return error;
+}
+#endif
 
 void RcpHost::SetUdpForwardToHostCallback(UdpForwardToHostCallback aCallback)
 {

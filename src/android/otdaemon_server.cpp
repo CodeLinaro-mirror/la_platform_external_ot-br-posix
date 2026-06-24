@@ -33,7 +33,6 @@
 
 #include <algorithm>
 #include <net/if.h>
-#include <random>
 #include <string.h>
 
 #include <android/binder_manager.h>
@@ -41,6 +40,7 @@
 #include <openthread/border_agent.h>
 #include <openthread/border_router.h>
 #include <openthread/cli.h>
+#include <openthread/dataset.h>
 #include <openthread/dnssd_server.h>
 #include <openthread/icmp6.h>
 #include <openthread/ip6.h>
@@ -927,6 +927,8 @@ Status OtDaemonServer::join(const std::vector<uint8_t>               &aActiveOpD
 {
     otOperationalDatasetTlvs otDatasetTlvs;
 
+    VerifyOrExit(aActiveOpDatasetTlvs.size() <= OT_OPERATIONAL_DATASET_MAX_LENGTH,
+                 PropagateResult(OT_ERROR_INVALID_ARGS, "Active Operational Dataset is too large", aReceiver));
     VerifyOrExit(mHost.IsInitialized(), PropagateResult(OT_ERROR_INVALID_STATE, "OT is not initialized", aReceiver));
 
     std::copy(aActiveOpDatasetTlvs.begin(), aActiveOpDatasetTlvs.end(), otDatasetTlvs.mTlvs);
@@ -1134,8 +1136,11 @@ void OtDaemonServer::scheduleMigrationInternal(const std::vector<uint8_t>       
     std::string          message;
     otOperationalDataset emptyDataset;
 
-    VerifyOrExit(mState.threadEnabled != OT_STATE_DISABLING, error = OT_ERROR_BUSY, message = "Thread is disabling");
+    VerifyOrExit(aPendingOpDatasetTlvs.size() <= OT_OPERATIONAL_DATASET_MAX_LENGTH,
+                 error   = OT_ERROR_INVALID_STATE,
+                 message = "Pending Operational Dataset is too large");
 
+    VerifyOrExit(mState.threadEnabled != OT_STATE_DISABLING, error = OT_ERROR_BUSY, message = "Thread is disabling");
     VerifyOrExit(mState.threadEnabled == OT_STATE_ENABLED,
                  error   = static_cast<int>(IOtDaemon::ErrorCode::OT_ERROR_THREAD_DISABLED),
                  message = "Thread is disabled");

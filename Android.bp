@@ -110,7 +110,6 @@ cc_defaults {
     header_libs: ["libmbedtls_headers"],
 
     include_dirs: [
-        "external/mdnsresponder/mDNSShared",
         "external/openthread/include",
         "external/openthread/src",
         "external/openthread/src/posix/platform/include",

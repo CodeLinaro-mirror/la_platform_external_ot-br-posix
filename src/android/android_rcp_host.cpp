@@ -123,6 +123,7 @@ void AndroidRcpHost::SetConfiguration(const OtDaemonConfiguration              &
     SetBorderRouterEnabled(borderRouterEnabled);
 
     mConfiguration = aConfiguration;
+    EvaluateTrel();
 
 exit:
     PropagateResult(error, message, aReceiver);
@@ -161,7 +162,7 @@ void AndroidRcpHost::SetInfraLinkInterfaceName(const std::string                
         SetBorderRouterEnabled(true);
     }
 
-    SetTrelEnabled(mTrelEnabled);
+    EvaluateTrel();
 
 exit:
     if (error != OT_ERROR_NONE)
@@ -171,17 +172,23 @@ exit:
     PropagateResult(error, message, aReceiver);
 }
 
-void AndroidRcpHost::SetTrelEnabled(bool aEnabled)
+void AndroidRcpHost::SetTrelEligible(bool aEligible)
 {
-    mTrelEnabled = aEnabled;
+    mTrelEligible = aEligible;
+    EvaluateTrel();
+}
 
-    otbrLogInfo("%s TREL", aEnabled ? "Enabling" : "Disabling");
+void AndroidRcpHost::EvaluateTrel(void)
+{
+    bool trelEnabled = mTrelEligible && mConfiguration.borderRouterEnabled;
+
+    otbrLogInfo("%s TREL", trelEnabled ? "Enabling" : "Disabling");
 
     // Tear down TREL if it's been initialized/enabled already.
     otTrelSetEnabled(GetOtInstance(), false);
     otSysTrelDeinit();
 
-    if (mTrelEnabled && mInfraLinkState.interfaceName != "")
+    if (trelEnabled && mInfraLinkState.interfaceName != "")
     {
         otSysTrelInit(mInfraLinkState.interfaceName.value_or("").c_str());
         otTrelSetEnabled(GetOtInstance(), true);

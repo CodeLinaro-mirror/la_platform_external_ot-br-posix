@@ -55,7 +55,7 @@ public:
                                                          const std::shared_ptr<IOtStatusReceiver> &aReceiver) override;
     void                         SetInfraLinkDnsServers(const std::vector<std::string>           &aDnsServers,
                                                         const std::shared_ptr<IOtStatusReceiver> &aReceiver) override;
-    void                         SetTrelEnabled(bool aEnabled) override;
+    void                         SetTrelEligible(bool aEligible) override;
     void                         RunOtCtlCommand(const std::string                        &aCommand,
                                                  const bool                                aIsInteractive,
                                                  const std::shared_ptr<IOtOutputReceiver> &aReceiver) override;
@@ -70,6 +70,7 @@ private:
     otInstance *GetOtInstance(void);
 
     void       SetBorderRouterEnabled(bool aEnabled);
+    void       EvaluateTrel(void);
     bool       IsInfraLinkInterfaceReady(void);
     static int OtCtlCommandCallback(void *aBinderServer, const char *aFormat, va_list aArguments);
     int        OtCtlCommandCallback(const char *aFormat, va_list aArguments);
@@ -80,7 +81,7 @@ private:
     OtDaemonConfiguration mConfiguration;
     InfraLinkState        mInfraLinkState;
     int                   mInfraIcmp6Socket;
-    bool                  mTrelEnabled;
+    bool                  mTrelEligible;
 
     bool                               mIsOtCtlInteractiveMode;
     bool                               mIsOtCtlOutputComplete;

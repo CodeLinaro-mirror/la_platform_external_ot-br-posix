@@ -628,7 +628,7 @@ void OtDaemonServer::initializeInternal(const bool                              
         otbrLogCrit("Failed to set MeshCoP values: %d", static_cast<int>(error));
     }
 
-    mAndroidHost->SetTrelEnabled(aTrelEnabled);
+    mAndroidHost->SetTrelEligible(aTrelEnabled);
     mTrelEnabled = aTrelEnabled;
 
     if (aEnabled)
